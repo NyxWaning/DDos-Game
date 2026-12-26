@@ -113,6 +113,7 @@ body::after{
     <div class="si">SLA <b id="t-sla">100%</b></div>
     <div class="si">误杀 <b id="t-fp">0%</b></div>
     <div class="si">波次 <b id="t-wave">0</b></div>
+    <div class="si">抢救 <b id="t-rescue">--</b></div>
     <div class="spacer"></div>
     <button onclick="openBriefing()" id="btn-diff">简报</button>
     <button onclick="togglePause()" id="btn-pause">暂停</button>
@@ -179,6 +180,7 @@ body::after{
         <b>场景：大促高峰的异常流量</b><br>
         全球 31 个节点在线。你是防守方，识别异常流量、部署防护策略，守住节点的
         <b>带宽、连接表、CPU、队列</b> 四种资源。<br>
+        <b>节点失守后有 120 秒抢救时间</b>：把它的全部资源压回 50% 以下即恢复服务，超时未恢复则防线失败。抢救期间服务器应急加速恢复——果断拉高防御压住流量，把节点抢回来。攻击者会追打已失守的节点阻止你抢救。<br>
         <span style="color:var(--mut)">这是教育性模拟，所有流量都是可视化抽象演示，不连接真实网络。</span>
       </div>
       <div class="diff-list" id="diff-list"></div>
@@ -234,6 +236,14 @@ var DEFENSES = [
   { id:'cdn',    name:'隐藏源站', desc:'让攻击打不到真实 IP', cost:1.5, delay:1.5, side:'只对直接 IP 攻击有效', target:'流量型/放大' }
 ];
 
+/* ---------- 抢救机制 ----------
+ * 节点失守后进入 120 秒抢救窗口：把它的全部资源压回 50% 以下即恢复服务；
+ * 窗口内未恢复 → 防线失败。抢救期间服务器应急加速恢复，玩家靠加固防御压住流量把节点抢回来。
+ */
+var RESCUE_TIME=120;      // 抢救窗口（秒）
+var RESCUE_REVIVE_AT=50;  // 全部资源低于该值视为抢救成功
+var RESCUE_RECOVER=8;     // 抢救期间的应急恢复速率（额外 /s）
+
 var state = {
   accepted:false,
   diff:'observe',
@@ -241,6 +251,7 @@ var state = {
   selected:{},
   servers:{},       // id -> ENGINE server
   def:{},           // 当前防御配置：{limit:0..1, clean:0..1, scale:0..1, cdn:0..1}
+  rescue:{},        // nodeId -> 剩余抢救秒数（仅失守节点有）
   wave:0, waveTimer:0,
   budget:1000, budgetMax:1000,
   sla:100, fp:0,
@@ -361,7 +372,12 @@ function drawMap(){
       ctx.textAlign='center';
       ctx.fillText(n.name, p.x, p.y-13);
       if(!srv.dead && load>0){ ctx.fillStyle=load>=90?'#FF4D4F':'#8fb6ff'; ctx.font='9px monospace'; ctx.fillText(Math.round(load)+'%',p.x,p.y+17); }
-      if(srv.dead){ ctx.fillStyle='#FF4D4F'; ctx.font='9px monospace'; ctx.fillText('已失守',p.x,p.y+17); }
+      if(srv.dead){
+        var rl=state.rescue[n.id];
+        ctx.fillStyle=(rl!==undefined&&rl<30)?'#FF4D4F':'#FAAD14';
+        ctx.font='9px monospace';
+        ctx.fillText('已失守 抢救'+(rl!==undefined?Math.ceil(rl):'--')+'s',p.x,p.y+17);
+      }
     }
     if(isSel && state.running && !srv.dead){
       var rr=1+0.25*Math.sin(Date.now()/250);
@@ -402,6 +418,17 @@ function updateTopbar(){
   document.getElementById('t-fp').textContent=Math.round(state.fp)+'%';
   document.getElementById('t-wave').textContent=state.wave;
   var s=document.getElementById('t-sla'); s.className=state.sla<40?'crit':(state.sla<70?'warn':'');
+  // 抢救倒计时：显示最紧急的一个
+  var rEl=document.getElementById('t-rescue');
+  if(rEl){
+    var rs=Object.keys(state.rescue);
+    if(rs.length){
+      var mn=Infinity;
+      rs.forEach(function(id){ if(state.rescue[id]<mn) mn=state.rescue[id]; });
+      rEl.textContent=Math.ceil(Math.max(0,mn))+'s';
+      rEl.className=mn<30?'crit':'warn';
+    } else { rEl.textContent='--'; rEl.className=''; }
+  }
 }
 
 /* ---------- 左栏：防御控制 ---------- */
@@ -449,7 +476,7 @@ function renderNodeList(){
     d.className='node-item'+(s?' sel':'');
     d.innerHTML='<div class="chk">&#10003;</div><div class="nm">'+n.name+'</div>'+
       '<div class="rg">'+n.type+'</div>'+(under?'<span class="atk">'+atkTxt+'</span>':'')+
-      (srv.dead?'<span style="color:var(--bad);font-size:9px">失守</span>':'')+
+      (srv.dead?'<span style="color:'+(state.rescue[n.id]<30?'var(--bad)':'var(--warn)')+';font-size:9px">失守·抢救'+(state.rescue[n.id]!==undefined?Math.ceil(state.rescue[n.id]):'--')+'s</span>':'')+
       '<div class="cap">'+n.cap+'G</div>';
     d.onclick=function(){ toggleSel(n.id); };
     el.appendChild(d);
@@ -504,7 +531,11 @@ function renderMetrics(){
   latEl.textContent=srv.lat;
   latEl.className='n'+(srv.lat>=1000?' crit':'');
   if(srv.dead){
-    statusEl.innerHTML='<div class="dead">'+n.name+' 失守</div><div style="color:var(--txt);font-size:11px">'+srv.deadReason+'</div>';
+    var rLeft=state.rescue[fid];
+    statusEl.innerHTML='<div class="dead">'+n.name+' 失守</div>'+
+      '<div style="color:var(--txt);font-size:11px">'+srv.deadReason+'</div>'+
+      '<div style="color:'+(rLeft!==undefined&&rLeft<30?'var(--bad)':'var(--warn)')+';font-size:12px;margin-top:4px">抢救倒计时 '+(rLeft!==undefined?Math.ceil(rLeft):'--')+'s</div>'+
+      '<div style="color:var(--mut);font-size:10px;margin-top:2px">把全部资源压回 '+RESCUE_REVIVE_AT+'% 以下即恢复，超时则失败</div>';
   } else {
     var at=ENGINE.likelyAttack(srv);
     var who = hot.value>3 && at ? '最红的资源是「'+ENGINE.RESOURCES[hot.resource].name+'」→ '+ENGINE.ATTACKS[at].name+' 在打' : '暂时没有明显攻击压力。';
@@ -526,6 +557,7 @@ function toggleDefense(){
     state.attacks={}; state.pulsePhase='idle'; state.pulseTimer=0;
     state.pulseNext=(state.diff==='command'? 1.0 : 2.0); state.pulseCount=0;
     state.pulsesLeft=0; state.pulseIndex=0; state.pulseGap=0; state.lastTypes=[];
+    state.rescue={};
     state.budget=state.budgetMax;
     NODES.forEach(function(n){ state.servers[n.id]=ENGINE.createServer(); });
     document.getElementById('btn-deploy').textContent='防线运行中';
@@ -540,11 +572,16 @@ function togglePause(){
   document.getElementById('btn-pause').textContent=state.paused?'继续':'暂停';
 }
 
-/* 攻击目标只在玩家开始前选好的节点里选（不再打没选的节点） */
+/* 攻击目标只在玩家开始前选好的节点里选（不再打没选的节点）。
+ * 攻击者会追打已失守的节点（阻止你抢救），存活的节点照打。 */
 function pickAttackTarget(){
-  var sel=Object.keys(state.selected).map(nodeById).filter(function(n){ return n && !state.servers[n.id].dead; });
+  var sel=Object.keys(state.selected).map(nodeById).filter(function(n){ return n; });
   if(!sel.length) return null;
-  return sel[Math.floor(Math.random()*sel.length)];
+  var alive=sel.filter(function(n){ return !state.servers[n.id].dead; });
+  var downed=sel.filter(function(n){ return state.servers[n.id].dead; });
+  if(downed.length && (Math.random()<0.5 || !alive.length)) return downed[Math.floor(Math.random()*downed.length)];
+  if(!alive.length) return null;
+  return alive[Math.floor(Math.random()*alive.length)];
 }
 
 /* 玩家当前防御拉得有多高（0~1）：四项防御强度均值 */
@@ -659,40 +696,66 @@ function tick(){
     }
   }
 
-  // 对每个被攻击目标，按脉冲阶段计算注入强度
-  var targets=Object.keys(state.attacks);
-  targets.forEach(function(objId){
+  // 步进所有「受攻击的」和「失守的」节点：失守节点也在恢复（抢救窗口内）
+  var stepIds={};
+  Object.keys(state.attacks).forEach(function(id){ stepIds[id]=true; });
+  NODES.forEach(function(n){ if(state.servers[n.id].dead) stepIds[n.id]=true; });
+
+  Object.keys(stepIds).forEach(function(objId){
     var a=state.attacks[objId];
     var tgt=nodeById(objId);
     if(!tgt) return;
     var srv=state.servers[objId];
-    if(srv.dead) return;
-    // 脉冲强度：burst 满峰，fade 骤降
+    // 脉冲强度：burst 满峰，fade 骤降；没被攻击则为 0（纯恢复）
     var pwrFactor = state.pulsePhase==='burst' ? 1 : (state.pulsePhase==='fade' ? 0.25 : 0);
-    var effPower = a.power * pwrFactor;
+    var effPower = a ? a.power * pwrFactor : 0;
     // 构造 attack 对象：多种类型同时
     var atk={udp:0,syn:0,http:0,amp:0};
-    a.types.forEach(function(tp){ atk[tp]=effPower; });
+    if(a) a.types.forEach(function(tp){ atk[tp]=effPower; });
 
-    // 防御：指挥模式按预算扣成本（全局 def 配置）
+    // 防御：指挥模式按预算扣成本（只对实际受击的节点计费）
     var def={};
-    if(state.diff==='command' && state.budget>0){
-      DEFENSES.forEach(function(d){ def[d.id]=state.def[d.id]; });
-      var cost=0;
-      for(var k in def){ if(def[k]>0){ var dd=DEFENSES.find(function(x){return x.id===k;}); cost+=dd.cost*def[k]*dt; } }
-      state.budget=Math.max(0,state.budget-cost);
-      if(state.budget<=0){ for(var kk in def) def[kk]=0; }
-    } else if(state.diff!=='command'){
+    if(state.diff==='command'){
+      if(a && state.budget>0){
+        DEFENSES.forEach(function(d){ def[d.id]=state.def[d.id]; });
+        var cost=0;
+        for(var k in def){ if(def[k]>0){ var dd=DEFENSES.find(function(x){return x.id===k;}); cost+=dd.cost*def[k]*dt; } }
+        state.budget=Math.max(0,state.budget-cost);
+        if(state.budget<=0){ for(var kk in def) def[kk]=0; }
+      }
+    } else {
       DEFENSES.forEach(function(d){ def[d.id]=state.def[d.id]; });
     }
 
     ENGINE.step(srv, atk, def, dt);
-    if(state.diff==='command') state.fp=Math.min(100,state.fp+state.def.limit*0.04*dt);
-    if(state.pulsePhase==='burst') spawnParticle(objId);
-    if(srv.dead && !state.deadFlag){ state.deadFlag=true; log('★ '+tgt.name+' 失守：'+srv.deadReason,'bad'); }
+    // 抢救窗口：失守节点应急加速恢复，让玩家的防御投入能把资源压回去
+    if(srv.dead){
+      ['bw','conn','cpu','queue'].forEach(function(k){
+        srv[k]=ENGINE.clamp(srv[k]-dt*RESCUE_RECOVER);
+      });
+    }
+    if(state.diff==='command' && a) state.fp=Math.min(100,state.fp+state.def.limit*0.04*dt);
+    if(a && state.pulsePhase==='burst') spawnParticle(objId);
+
+    if(srv.dead){
+      // 刚失守 → 开启抢救窗口
+      if(state.rescue[objId]===undefined){
+        state.rescue[objId]=RESCUE_TIME;
+        state.deadFlag=true;
+        log('★ '+tgt.name+' 失守：'+srv.deadReason+' —— '+RESCUE_TIME+' 秒抢救窗口开启！','bad');
+        renderNodeList();
+      }
+      // 抢救判定：全部资源压回安全线以下 → 恢复服务
+      var hotR=ENGINE.hottest(srv);
+      if(hotR.value < RESCUE_REVIVE_AT){
+        srv.dead=false; srv.deadReason='';
+        delete state.rescue[objId];
+        log('✚ '+tgt.name+' 抢救成功，恢复服务','good');
+        renderNodeList();
+      }
+    }
   });
 
-  // 静默期的服务器恢复由 engine 自然回暖
   // SLA：全局计算（全场最红资源 + 已失守节点 + 误杀）
   var globalHot=0, deadN=0;
   NODES.forEach(function(n){
@@ -702,18 +765,30 @@ function tick(){
   });
   state.sla=Math.max(0, 100 - globalHot*0.35 - deadN*25 - state.fp*0.3);
 
+  // 抢救倒计时：失守节点超时未恢复 → 防线失败（唯一的失败条件）
+  var expired=null;
+  Object.keys(state.rescue).forEach(function(id){
+    if(!state.servers[id] || !state.servers[id].dead){ delete state.rescue[id]; return; }
+    state.rescue[id]-=dt;
+    if(state.rescue[id]<=0 && !expired) expired=id;
+  });
+
   updateTopbar(); renderMetrics();
 
-  if(state.sla<=20){ endRun('fail'); return; }
-  var aliveN=NODES.filter(function(n){ return !state.servers[n.id].dead; }).length;
-  if(aliveN===0){ endRun('all'); return; }
+  if(expired){ endRun('rescue', expired); return; }
 }
 
-function endRun(outcome){
+function endRun(outcome, nodeId){
   state.running=false; clearInterval(state.timer);
   var sec=((Date.now()-state.startTime)/1000).toFixed(1);
   var grade,sub,review;
-  if(outcome==='fail'){ grade='防线崩溃'; sub='SLA 跌破阈值'; review='<b>复盘：</b>防守要看清哪个资源先红，再针对性部署防御。限速治 HTTP/SYN，清洗治流量型。'; }
+  if(outcome==='rescue'){
+    var nn=nodeId?nodeById(nodeId):null;
+    grade='抢救失败';
+    sub=(nn?nn.name:'节点')+' 失守后 '+RESCUE_TIME+' 秒内未能恢复';
+    review='<b>复盘：</b>节点失守后进入 '+RESCUE_TIME+' 秒抢救窗口，把它的全部资源压回 '+RESCUE_REVIVE_AT+'% 以下即可恢复。攻击者会追打已失守的节点——抢救时要果断加防御压住流量。';
+  }
+  else if(outcome==='fail'){ grade='防线崩溃'; sub='SLA 跌破阈值'; review='<b>复盘：</b>防守要看清哪个资源先红，再针对性部署防御。限速治 HTTP/SYN，清洗治流量型。'; }
   else if(outcome==='all'){ grade='全线失守'; sub='所有节点失守'; review='<b>复盘：</b>每个节点都要保留防护，不要让攻击逐个击破。'; }
   else { grade='防线稳固'; sub='守住 '+state.wave+' 波次'; review=''; }
   document.getElementById('r-grade').textContent=grade;
@@ -734,6 +809,7 @@ function resetRun(){
   state.wave=0; state.sla=100; state.fp=0; state.budget=state.budgetMax;
   state.attacks={}; state.pulsePhase='idle'; state.pulseTimer=0; state.pulseNext=0;
   state.pulsesLeft=0; state.pulseIndex=0; state.pulseGap=0; state.lastTypes=[];
+  state.rescue={};
   state.deadFlag=false;
   state.waveTimer=0; pool=[];
   NODES.forEach(function(n){ state.servers[n.id]=ENGINE.createServer(); });
