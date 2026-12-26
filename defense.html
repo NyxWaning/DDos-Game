@@ -1,0 +1,827 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="defense">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>防守系统 · DDoS 模拟</title>
+<script src="mapdata.js"></script>
+<script src="engine.js"></script>
+<link rel="stylesheet" href="theme.css">
+<style>
+html[data-theme="defense"] body{ background:var(--bg-grad); }
+body::after{
+  content:"";position:fixed;inset:0;pointer-events:none;z-index:1;opacity:.5;
+  background-image:linear-gradient(rgba(89,126,247,.06) 1px,transparent 1px),
+                   linear-gradient(90deg,rgba(89,126,247,.06) 1px,transparent 1px);
+  background-size:20px 20px;
+}
+.app{display:flex;flex-direction:column;height:100%;position:relative;z-index:2;}
+
+.sect{font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--mut);
+  margin:10px 0 6px;display:flex;align-items:center;}
+.sect::before{content:"";width:3px;height:11px;background:var(--acc);margin-right:6px;}
+.sect:first-child{margin-top:0;}
+
+/* 防御开关 */
+.def-row{border:1px solid var(--line);padding:7px 8px;margin-bottom:6px;background:var(--panel);}
+.def-row.on{border-color:var(--acc);background:var(--panel-2);}
+.def-row .dh{display:flex;justify-content:space-between;align-items:center;font-size:12px;}
+.def-row .dh .nm{color:var(--acc2);font-weight:700;}
+.def-row .dh .sw{width:34px;height:18px;background:var(--panel-2);border:1px solid var(--line);position:relative;cursor:pointer;}
+.def-row .dh .sw .knob{position:absolute;top:1px;left:1px;width:14px;height:14px;background:var(--mut);}
+.def-row .dh .sw.on{background:var(--acc);border-color:var(--acc);}
+.def-row .dh .sw.on .knob{left:17px;background:#06101c;}
+.def-row .dd{font-size:10px;color:var(--mut);line-height:1.5;margin-top:3px;}
+.def-row .cost{font-size:10px;color:var(--warn);margin-top:2px;}
+.def-row input[type=range]{width:100%;accent-color:var(--acc);margin-top:5px;}
+
+.node-item .chk{width:14px;height:14px;border:1px solid var(--mut);flex-shrink:0;
+  display:flex;align-items:center;justify-content:center;font-size:9px;color:transparent;}
+.node-item.sel .chk{background:var(--acc);border-color:var(--acc);color:#06101c;}
+.node-item .atk{font-size:9px;color:var(--bad);}
+
+.res-row{margin-bottom:10px;}
+.res-row .rh{display:flex;justify-content:space-between;font-size:11px;margin-bottom:3px;}
+.res-row .rh .nm{color:var(--txt);}
+.res-row .rh .v{font-weight:700;color:var(--acc2);font-family:var(--font-num);}
+.res-row.crit .rh .v{color:var(--bad);}
+.res-row.warn .rh .v{color:var(--warn);}
+.res-row .hint{font-size:9px;color:var(--mut);}
+.res-row.crit .hint{color:var(--bad);}
+
+.lat-box{text-align:center;border:1px solid var(--line);padding:8px;margin-bottom:10px;background:var(--panel-2);}
+.lat-box .n{font-size:22px;font-weight:800;color:var(--acc2);font-family:var(--font-num);}
+.lat-box .n.crit{color:var(--bad);}
+.lat-box .t{font-size:9px;color:var(--mut);letter-spacing:.08em;}
+
+.budget-box{display:flex;gap:6px;margin-bottom:10px;}
+.budget-box .b{flex:1;border:1px solid var(--line);padding:6px;text-align:center;background:var(--panel-2);}
+.budget-box .b .n{font-size:16px;font-weight:800;color:var(--acc2);font-family:var(--font-num);}
+.budget-box .b .t{font-size:9px;color:var(--mut);}
+.budget-box .b.warn .n{color:var(--warn);}
+
+.status-box{font-size:11px;line-height:1.7;color:var(--mut);}
+.status-box .line{display:block;font-size:10px;}
+.status-box .dead{color:var(--bad);font-weight:700;}
+
+.map-box{flex:1;position:relative;min-height:0;overflow:auto;-webkit-overflow-scrolling:touch;}
+.map-box canvas{position:relative;display:block;}
+.map-hud{position:absolute;left:10px;top:8px;z-index:6;font-size:10px;color:var(--mut);pointer-events:none;line-height:1.7;}
+.map-box::-webkit-scrollbar{height:4px;width:4px;}
+.map-box::-webkit-scrollbar-thumb{background:var(--line);}
+
+.map-tools{display:flex;align-items:center;gap:8px;padding:5px 10px;flex-shrink:0;
+  background:var(--panel);border-top:1px solid var(--line);font-size:11px;}
+.map-tools .count{color:var(--acc2);font-weight:700;}
+.map-tools .spacer{flex:1;}
+/* 临时提示条（WebView 可能吞 alert，改成页内可见提示） */
+.toast{position:fixed;left:50%;top:56px;transform:translateX(-50%);z-index:400;
+  background:var(--panel);border:1px solid var(--acc);color:var(--acc2);
+  padding:8px 16px;font-size:12px;display:none;max-width:80%;text-align:center;}
+.toast.show{display:block;animation:toastIn .18s steps(2);}
+@keyframes toastIn{0%{opacity:0;transform:translateX(-50%) translateY(-6px);}100%{opacity:1;transform:translateX(-50%) translateY(0);}}
+
+.diff-list{display:flex;gap:10px;margin-top:12px;flex-wrap:wrap;}
+.diff-opt{flex:1;min-width:180px;border:1px solid var(--line);padding:10px 12px;cursor:pointer;background:var(--panel-2);}
+.diff-opt.on{border-color:var(--acc);outline:1px solid var(--acc);}
+.diff-opt .dn{font-size:13px;font-weight:700;color:var(--acc2);}
+.diff-opt .dd{font-size:11px;color:var(--mut);line-height:1.6;margin-top:4px;}
+.scene-desc{font-size:12px;color:var(--mut);line-height:1.8;}
+.scene-desc b{color:var(--txt);}
+
+.result-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px;}
+.result-grid .cell{background:var(--panel-2);border:1px solid var(--line);padding:8px;text-align:center;}
+.result-grid .cell .n{font-size:20px;color:var(--acc);font-weight:900;font-family:var(--font-num);}
+.result-grid .cell .t{font-size:10px;color:var(--mut);margin-top:2px;}
+.result{text-align:center;padding:6px;}
+.result .grade{font-size:34px;font-weight:900;color:var(--acc);font-family:var(--font-title);letter-spacing:.06em;}
+.result .gsub{font-size:12px;color:var(--mut);margin-top:4px;}
+.review{margin-top:12px;font-size:12px;line-height:1.8;color:var(--mut);}
+.review b{color:var(--txt);}
+</style>
+</head>
+<body data-theme="defense">
+
+<div id="rotate-tip"><div><span class="ico">&#8635;</span>建议横屏体验<br>请将手机旋转至横向</div></div>
+
+<div class="app">
+  <div class="toast" id="toast"></div>
+  <div class="topbar">
+    <div class="brand">防守系统</div>
+    <div class="si">节点 <b id="t-sel">0</b></div>
+    <div class="si">预算 <b id="t-budget">1000</b></div>
+    <div class="si">SLA <b id="t-sla">100%</b></div>
+    <div class="si">误杀 <b id="t-fp">0%</b></div>
+    <div class="si">波次 <b id="t-wave">0</b></div>
+    <div class="spacer"></div>
+    <button onclick="openBriefing()" id="btn-diff">简报</button>
+    <button onclick="togglePause()" id="btn-pause">暂停</button>
+    <button onclick="location.href='index.html'">返回</button>
+  </div>
+
+  <div class="three-col">
+    <!-- 左：防御操作 -->
+    <div class="col-left">
+      <div class="col-head">防御操作</div>
+      <div class="col-scroll" id="left-panel">
+        <div class="sect">防御措施</div>
+        <div id="def-controls"></div>
+        <div class="sect">防护节点</div>
+        <div id="node-list"></div>
+      </div>
+    </div>
+
+    <!-- 中：世界地图 -->
+    <div class="col-mid">
+      <div class="map-box">
+        <canvas id="map-canvas"></canvas>
+        <div class="map-hud" id="map-hud"></div>
+      </div>
+      <div class="map-tools">
+        <span>已选 <span class="count" id="sel-count">0</span> 个节点</span>
+        <span style="color:var(--mut);font-size:10px">← 左右滑动查看地图 →</span>
+        <button class="btn" onclick="clearAllSel()">清空</button>
+        <span class="spacer"></span>
+        <button class="btn primary" id="btn-deploy" onclick="toggleDefense()">开启防线</button>
+      </div>
+    </div>
+
+    <!-- 右：关键指标 -->
+    <div class="col-right">
+      <div class="col-head">节点指标</div>
+      <div class="col-scroll" id="metrics-panel">
+        <div class="budget-box">
+          <div class="b" id="b-budget-box"><div class="n" id="m-budget">1000</div><div class="t">剩余预算</div></div>
+          <div class="b"><div class="n" id="m-wave">0</div><div class="t">攻击波次</div></div>
+        </div>
+        <div class="lat-box">
+          <div class="n" id="m-lat">12</div>
+          <div class="t">正常请求延迟 MS</div>
+        </div>
+        <div id="res-bars"></div>
+        <div class="status-box" id="status-box">选择一个节点查看它的服务器指标。</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="drawer" id="drawer">
+  <div class="dh"><span id="drawer-title">节点详情</span><button class="x" onclick="closeDrawer()">&times;</button></div>
+  <div class="db" id="drawer-body"></div>
+</div>
+
+<!-- 简报 -->
+<div class="modal-mask" id="briefing-modal">
+  <div class="modal">
+    <div class="head">任务简报 · 防守系统</div>
+    <div class="body">
+      <div class="scene-desc">
+        <b>场景：大促高峰的异常流量</b><br>
+        全球 31 个节点在线。你是防守方，识别异常流量、部署防护策略，守住节点的
+        <b>带宽、连接表、CPU、队列</b> 四种资源。<br>
+        <span style="color:var(--mut)">这是教育性模拟，所有流量都是可视化抽象演示，不连接真实网络。</span>
+      </div>
+      <div class="diff-list" id="diff-list"></div>
+      <div class="note">本模式为教育性模拟。防护策略仅用于演示网络防护原理，请勿将模拟规则直接套用于真实生产环境。</div>
+    </div>
+    <div class="foot"><button onclick="startFromBriefing()">进入防线</button></div>
+  </div>
+</div>
+
+<!-- 结算 -->
+<div class="modal-mask" id="result-modal">
+  <div class="modal">
+    <div class="head">复盘结算</div>
+    <div class="body">
+      <div class="result"><div class="grade" id="r-grade">—</div><div class="gsub" id="r-gsub">—</div></div>
+      <div class="result-grid">
+        <div class="cell"><div class="n" id="r-sla">—</div><div class="t">SLA 保持率</div></div>
+        <div class="cell"><div class="n" id="r-fp">—</div><div class="t">最终误杀率</div></div>
+        <div class="cell"><div class="n" id="r-budget">—</div><div class="t">预算剩余</div></div>
+        <div class="cell"><div class="n" id="r-wave">—</div><div class="t">守住波次</div></div>
+      </div>
+      <div class="review" id="r-review"></div>
+    </div>
+    <div class="foot">
+      <button class="ghost" onclick="resetRun()">重新防守</button>
+      <button onclick="location.href='index.html'">返回主页</button>
+    </div>
+  </div>
+</div>
+
+<script>
+/* ============================================================
+ * 防守模式
+ * 玩家 = 防守方。四类攻击各打一种资源（engine.js）。
+ *   观察模式：防御免费即时，看攻击怎么打崩节点，无输赢
+ *   指挥模式：预算有限、防御有成本/延迟、攻击会换类型
+ * ============================================================ */
+var NODES = MAPDATA.NODES;
+var nodeById = MAPDATA.nodeById;
+
+var DIFFS = {
+  observe:{ key:'observe', name:'观察模式', sub:'免费防御、慢放、无失败',
+            desc:'看懂攻击怎么打崩服务器。防御免费即时生效，随便开关对比差异。' },
+  command:{ key:'command', name:'指挥模式', sub:'有限预算、防御有代价、攻击会变招',
+            desc:'在压力下做取舍。清洗按流量收费，限速会误杀，扩容有延迟。' }
+};
+
+/* 防御措施定义：对应 engine.step 的 defense 字段 */
+var DEFENSES = [
+  { id:'limit',  name:'限速',   desc:'压制异常高频请求', cost:0.6, delay:1.0, side:'误杀率上升', target:'HTTP/SYN' },
+  { id:'clean',  name:'清洗',   desc:'引流到清洗中心过滤', cost:3.0, delay:2.0, side:'按流量计费 + 延迟', target:'流量型/放大' },
+  { id:'scale',  name:'扩容',   desc:'临时增加带宽承载', cost:2.0, delay:3.0, side:'部署需要时间', target:'流量型' },
+  { id:'cdn',    name:'隐藏源站', desc:'让攻击打不到真实 IP', cost:1.5, delay:1.5, side:'只对直接 IP 攻击有效', target:'流量型/放大' }
+];
+
+var state = {
+  accepted:false,
+  diff:'observe',
+  running:false, paused:false,
+  selected:{},
+  servers:{},       // id -> ENGINE server
+  def:{},           // 当前防御配置：{limit:0..1, clean:0..1, scale:0..1, cdn:0..1}
+  wave:0, waveTimer:0,
+  budget:1000, budgetMax:1000,
+  sla:100, fp:0,
+  startTime:0,
+  defended:0,
+  // 脉冲式突发攻击：一次突发 = 多个短脉冲连续打，每个脉冲可能换攻击方式
+  attacks:{},       // nodeId -> { types:['udp','syn'], power:数字 }
+  pulsePhase:'idle',// idle | burst | fade
+  pulseTimer:0,     // 当前阶段已用时间
+  pulseNext:0,      // 距下一次爆发的时间
+  pulseCount:0,
+  pulsesLeft:0,     // 本次突发还剩几个短脉冲
+  pulseIndex:0,     // 本次突发已经打到第几个脉冲
+  pulseGap:0,       // 脉冲之间的间隔计时
+  lastTypes:[]      // 上一个脉冲的攻击类型（用于“换招”）
+};
+NODES.forEach(function(n){ state.servers[n.id]=ENGINE.createServer(); });
+DEFENSES.forEach(function(d){ state.def[d.id]=({limit:0,clean:0,scale:0,cdn:0})[d.id]||0; });
+
+/* ---------- 画布（地图放大，可滑动查看） ---------- */
+var canvas, ctx, cw, ch, dpr=1;
+var MAP_ZOOM=1.8;   // 地图放大倍数：横向放大，竖向贴合容器，超出的横向滚动
+function resizeCanvas(){
+  var box=document.querySelector('.map-box');
+  canvas=document.getElementById('map-canvas');
+  var vw=box.clientWidth, vh=box.clientHeight;
+  cw=Math.round(vw*MAP_ZOOM); ch=vh;     // 地图逻辑尺寸 = 放大后的尺寸
+  dpr=window.devicePixelRatio||1;
+  canvas.width=cw*dpr; canvas.height=ch*dpr;
+  canvas.style.width=cw+'px'; canvas.style.height=ch+'px';
+  ctx=canvas.getContext('2d');
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  // 首次或缩放后把滚动位置居中到地图中间
+  try{ box.scrollLeft=Math.max(0,(cw-vw)/2); }catch(e){}
+}
+function px(mx,my){ return {x:(mx/1000)*cw, y:(my/500)*ch}; }
+function nodePx(n){ return px(n.mx,n.my); }
+/* 节点统一圆形（不再按类型分形状），尺寸缩小 */
+var NODE_R=4;
+function nodeShape(n){ return 'circle'; }
+function log(msg,cls){
+  var el=document.getElementById('status-box');
+  var d=document.createElement('div');
+  d.className='line '+(cls||'');
+  d.textContent=msg;
+  el.appendChild(d);
+  while(el.childNodes.length>12) el.removeChild(el.firstChild);
+}
+
+/* 页内临时提示（代替 alert，WebView 可能把 alert 吞掉） */
+var toastTimer=null;
+function toastHint(msg){
+  var t=document.getElementById('toast');
+  if(!t) return;
+  t.textContent=msg; t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer=setTimeout(function(){ t.classList.remove('show'); }, 2200);
+}
+
+/* ---------- 粒子对象池 ---------- */
+var POOL_MAX=100, pool=[];
+function spawnParticle(tsrc, ttype){
+  if(pool.length>=POOL_MAX) return;
+  var src=NODES[Math.floor(Math.random()*NODES.length)];
+  if(src.id===tsrc) return;
+  var sp=nodePx(src), tp=nodePx(nodeById(tsrc));
+  pool.push({x:sp.x,y:sp.y,tx:tp.x,ty:tp.y,life:1,color:'#FF4D4F',size:1.2+Math.random()});
+}
+
+/* ---------- 绘制 ---------- */
+function drawMap(){
+  ctx.clearRect(0,0,cw,ch);
+  ctx.fillStyle='#0a1420'; ctx.fillRect(0,0,cw,ch);
+  ctx.strokeStyle='rgba(89,126,247,.06)'; ctx.lineWidth=1;
+  for(var i=0;i<=20;i++){ var gx=(cw/20)*i; ctx.beginPath(); ctx.moveTo(gx,0); ctx.lineTo(gx,ch); ctx.stroke(); }
+  for(var j=0;j<=10;j++){ var gy=(ch/10)*j; ctx.beginPath(); ctx.moveTo(0,gy); ctx.lineTo(cw,gy); ctx.stroke(); }
+  // 大陆
+  ctx.fillStyle='rgba(27,38,59,.9)'; ctx.strokeStyle='rgba(89,126,247,.35)'; ctx.lineWidth=1;
+  for(var k in MAPDATA.CONTINENTS){
+    var cont=MAPDATA.CONTINENTS[k];
+    ctx.beginPath();
+    cont.forEach(function(pt,idx){
+      var m=MAPDATA.project(pt[0],pt[1]); var p=px(m.x,m.y);
+      if(idx===0) ctx.moveTo(p.x,p.y); else ctx.lineTo(p.x,p.y);
+    });
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+  }
+  // 节点
+  NODES.forEach(function(n){
+    var p=nodePx(n);
+    var isSel=!!state.selected[n.id];
+    var srv=state.servers[n.id];
+    var hot=ENGINE.hottest(srv);
+    var load=hot.value;
+    var under=!!state.attacks[n.id] || load>10;
+    var shape=nodeShape(n);
+
+    // 外框负载进度；失守的节点不画框
+    if(!srv.dead && (load>0 || isSel)){
+      var r=9;
+      ctx.strokeStyle='rgba(89,126,247,.25)'; ctx.lineWidth=2;
+      ctx.strokeRect(p.x-r,p.y-r,r*2,r*2);
+      if(load>0){
+        ctx.strokeStyle = load>=90?'#FF4D4F':(load>=60?'#FAAD14':'#597EF7');
+        ctx.lineWidth=2;
+        ctx.beginPath(); ctx.rect(p.x-r,p.y-r,r*2,r*2); ctx.stroke();
+      }
+    }
+
+    ctx.fillStyle = srv.dead?'#3a1414':(under?'#2a1520':(isSel?'#123a5a':'#12233a'));
+    ctx.strokeStyle = srv.dead?'#555':(under?'#FF4D4F':(isSel?'#597EF7':'rgba(89,126,247,.55)'));
+    ctx.lineWidth=isSel?2:1;
+    drawShape(shape,p.x,p.y,NODE_R);
+
+    if(isSel || load>5 || srv.dead){
+      ctx.fillStyle=srv.dead?'#666':'#cfe3f2';
+      ctx.font='10px '+getComputedStyle(document.body).fontFamily;
+      ctx.textAlign='center';
+      ctx.fillText(n.name, p.x, p.y-13);
+      if(!srv.dead && load>0){ ctx.fillStyle=load>=90?'#FF4D4F':'#8fb6ff'; ctx.font='9px monospace'; ctx.fillText(Math.round(load)+'%',p.x,p.y+17); }
+      if(srv.dead){ ctx.fillStyle='#FF4D4F'; ctx.font='9px monospace'; ctx.fillText('已失守',p.x,p.y+17); }
+    }
+    if(isSel && state.running && !srv.dead){
+      var rr=1+0.25*Math.sin(Date.now()/250);
+      ctx.strokeStyle='rgba(89,126,247,.6)'; ctx.lineWidth=1;
+      ctx.strokeRect(p.x-12*rr,p.y-12*rr,24*rr,24*rr);
+    }
+  });
+
+  // 粒子
+  for(var i=pool.length-1;i>=0;i--){
+    var pp=pool[i];
+    pp.x+=(pp.tx-pp.x)*0.06; pp.y+=(pp.ty-pp.y)*0.06;
+    if(Math.abs(pp.x-pp.tx)<5&&Math.abs(pp.y-pp.ty)<5) pp.life-=0.12;
+    if(pp.life<=0) pool.splice(i,1);
+    else { ctx.globalAlpha=Math.max(0,pp.life); ctx.fillStyle=pp.color; ctx.fillRect(pp.x-1.5,pp.y-1.5,pp.size+2,pp.size+2); }
+  }
+  ctx.globalAlpha=1;
+  requestAnimationFrame(drawMap);
+}
+function drawShape(shape,x,y,s){
+  ctx.beginPath();
+  if(shape==='hex'){
+    for(var i=0;i<6;i++){ var a=Math.PI/6+i*Math.PI/3; var vx=x+Math.cos(a)*s, vy=y+Math.sin(a)*s;
+      if(i===0) ctx.moveTo(vx,vy); else ctx.lineTo(vx,vy); }
+    ctx.closePath();
+  } else if(shape==='square'){ ctx.rect(x-s,y-s,s*2,s*2); }
+  else if(shape==='diamond'){ ctx.moveTo(x,y-s); ctx.lineTo(x+s,y); ctx.lineTo(x,y+s); ctx.lineTo(x-s,y); ctx.closePath(); }
+  else { ctx.arc(x,y,s,0,Math.PI*2); }
+  ctx.fill(); ctx.stroke();
+}
+
+/* ---------- 顶部栏 ---------- */
+function updateTopbar(){
+  document.getElementById('t-sel').textContent=Object.keys(state.selected).length;
+  document.getElementById('sel-count').textContent=Object.keys(state.selected).length;
+  document.getElementById('t-budget').textContent=Math.round(state.budget);
+  document.getElementById('t-sla').textContent=Math.round(state.sla)+'%';
+  document.getElementById('t-fp').textContent=Math.round(state.fp)+'%';
+  document.getElementById('t-wave').textContent=state.wave;
+  var s=document.getElementById('t-sla'); s.className=state.sla<40?'crit':(state.sla<70?'warn':'');
+}
+
+/* ---------- 左栏：防御控制 ---------- */
+function renderDefControls(){
+  var el=document.getElementById('def-controls');
+  var html='';
+  DEFENSES.forEach(function(d){
+    var v=state.def[d.id];
+    var on=v>0;
+    html+='<div class="def-row'+(on?' on':'')+'">'+
+      '<div class="dh"><span class="nm">'+d.name+'</span>'+
+      '<div class="sw'+(on?' on':'')+'" onclick="toggleDef(\''+d.id+'\')"><div class="knob"></div></div></div>'+
+      '<div class="dd">'+d.desc+' · 作用于 '+d.target+'</div>'+
+      (state.diff==='command'?'<div class="cost">成本 '+d.cost+'/s · 延迟 '+d.delay+'s · 副作用：'+d.side+'</div>':'')+
+      '<input type="range" min="0" max="100" step="10" value="'+Math.round(v*100)+'" oninput="setDefVal(\''+d.id+'\',this.value)">'+
+      '</div>';
+  });
+  el.innerHTML=html;
+}
+function toggleDef(id){
+  state.def[id] = state.def[id]>0 ? 0 : 1;
+  // 指挥模式：开启立即扣初始成本
+  if(state.diff==='command' && state.def[id]>0 && state.running){
+    var d=DEFENSES.find(function(x){return x.id===id;});
+    state.budget=Math.max(0,state.budget-d.cost*5);
+  }
+  renderDefControls(); updateTopbar();
+}
+function setDefVal(id,v){
+  state.def[id]=parseInt(v)/100;
+  renderDefControls();
+}
+
+/* ---------- 左栏：节点列表 ---------- */
+function renderNodeList(){
+  var el=document.getElementById('node-list');
+  el.innerHTML='';
+  NODES.forEach(function(n){
+    var s=!!state.selected[n.id];
+    var srv=state.servers[n.id];
+    var atkObj=state.attacks[n.id];
+    var under = !!atkObj;
+    var atkTxt = atkObj ? atkObj.types.map(function(t){return ENGINE.ATTACKS[t].name;}).join('+') : '';
+    var d=document.createElement('div');
+    d.className='node-item'+(s?' sel':'');
+    d.innerHTML='<div class="chk">&#10003;</div><div class="nm">'+n.name+'</div>'+
+      '<div class="rg">'+n.type+'</div>'+(under?'<span class="atk">'+atkTxt+'</span>':'')+
+      (srv.dead?'<span style="color:var(--bad);font-size:9px">失守</span>':'')+
+      '<div class="cap">'+n.cap+'G</div>';
+    d.onclick=function(){ toggleSel(n.id); };
+    el.appendChild(d);
+  });
+}
+
+/* ---------- 选中 ---------- */
+function toggleSel(id){
+  if(state.running){ log('防线运行中不可更改防护节点，请先停止。','warn'); toastHint('防线运行中不可更改防护节点'); return; }
+  if(state.selected[id]) delete state.selected[id]; else state.selected[id]=true;
+  renderNodeList(); updateTopbar(); renderMetrics();
+}
+function clearAllSel(){
+  if(state.running){ log('防线运行中不可更改防护节点。','warn'); return; }
+  state.selected={}; renderNodeList(); updateTopbar(); renderMetrics();
+}
+
+/* ---------- 右栏：指标 ---------- */
+function pickFocus(){
+  var ids=Object.keys(state.selected);
+  if(ids.length) return ids[0];
+  var atkIds=Object.keys(state.attacks);
+  return atkIds.length? atkIds[0] : null;
+}
+function renderMetrics(){
+  var el=document.getElementById('res-bars');
+  var fid=pickFocus();
+  var statusEl=document.getElementById('status-box');
+  document.getElementById('m-budget').textContent=Math.round(state.budget);
+  document.getElementById('m-wave').textContent=state.wave;
+  var bb=document.getElementById('b-budget-box');
+  if(bb) bb.className='b'+(state.diff==='command'&&state.budget<state.budgetMax*0.25?' warn':'');
+  if(!fid){
+    el.innerHTML='<div style="font-size:11px;color:var(--mut)">选择节点查看指标。</div>';
+    document.getElementById('m-lat').textContent='12';
+    return;
+  }
+  var n=nodeById(fid), srv=state.servers[fid];
+  var hot=ENGINE.hottest(srv);
+  var resList=[['bw','带宽','UDP 打这个'],['conn','连接表','SYN 打这个'],['cpu','CPU','HTTP 打这个'],['queue','队列','放大 打这个']];
+  var html='';
+  resList.forEach(function(r){
+    var k=r[0], v=srv[k];
+    var cls = v>=90?'crit':(v>=60?'warn':'');
+    html+='<div class="res-row '+cls+'">'+
+      '<div class="rh"><span class="nm">'+r[1]+(hot.resource===k&&v>0?' · 最红':'')+'</span><span class="v">'+Math.round(v)+'%</span></div>'+
+      '<div class="bar '+cls+'"><div class="fill" style="width:'+Math.min(100,v)+'%"></div></div>'+
+      '<div class="hint">'+r[2]+'</div></div>';
+  });
+  el.innerHTML=html;
+  var latEl=document.getElementById('m-lat');
+  latEl.textContent=srv.lat;
+  latEl.className='n'+(srv.lat>=1000?' crit':'');
+  if(srv.dead){
+    statusEl.innerHTML='<div class="dead">'+n.name+' 失守</div><div style="color:var(--txt);font-size:11px">'+srv.deadReason+'</div>';
+  } else {
+    var at=ENGINE.likelyAttack(srv);
+    var who = hot.value>3 && at ? '最红的资源是「'+ENGINE.RESOURCES[hot.resource].name+'」→ '+ENGINE.ATTACKS[at].name+' 在打' : '暂时没有明显攻击压力。';
+    // 如果该节点正被脉冲攻击，列出攻击类型
+    var ao=state.attacks[fid];
+    if(ao) who += '<br><span style="color:var(--bad)">正在进行：'+ao.types.map(function(t){return ENGINE.ATTACKS[t].name;}).join(' + ')+'</span>';
+    statusEl.innerHTML='<div>'+who+'</div>';
+  }
+}
+
+/* ---------- 防守控制 ---------- */
+function toggleDefense(){
+  if(!state.accepted) return;
+  if(!state.running){
+    if(!Object.keys(state.selected).length){ log('请先在开始前选择要防护的节点！','warn'); toastHint('请先选择至少一个要防护的节点——攻击只会打你选的节点。'); return; }
+    state.running=true; state.paused=false;
+    state.startTime=Date.now(); state.wave=0; state.waveTimer=0;
+    state.sla=100; state.fp=0; state.defended=0;
+    state.attacks={}; state.pulsePhase='idle'; state.pulseTimer=0;
+    state.pulseNext=(state.diff==='command'? 1.0 : 2.0); state.pulseCount=0;
+    state.pulsesLeft=0; state.pulseIndex=0; state.pulseGap=0; state.lastTypes=[];
+    state.budget=state.budgetMax;
+    NODES.forEach(function(n){ state.servers[n.id]=ENGINE.createServer(); });
+    document.getElementById('btn-deploy').textContent='防线运行中';
+    document.getElementById('btn-pause').style.display='';
+    log('防线开启。选择节点并部署防护措施。','sys');
+    state.timer=setInterval(tick,60);
+  }
+}
+function togglePause(){
+  if(!state.running) return;
+  state.paused=!state.paused;
+  document.getElementById('btn-pause').textContent=state.paused?'继续':'暂停';
+}
+
+/* 攻击目标只在玩家开始前选好的节点里选（不再打没选的节点） */
+function pickAttackTarget(){
+  var sel=Object.keys(state.selected).map(nodeById).filter(function(n){ return n && !state.servers[n.id].dead; });
+  if(!sel.length) return null;
+  return sel[Math.floor(Math.random()*sel.length)];
+}
+
+/* 玩家当前防御拉得有多高（0~1）：四项防御强度均值 */
+function defenseLoad(){
+  var sum=0, n=0;
+  DEFENSES.forEach(function(d){ sum+=state.def[d.id]||0; n++; });
+  return n? sum/n : 0;
+}
+
+/* 为一次脉冲选攻击类型：
+ * - 若玩家防护拉得很高 → 直接全部四种一起上（针对你）
+ * - 否则普通情况下 1~3 种；多脉冲时每个脉冲有概率换打法
+ */
+function pickAttackTypes(isCmd){
+  var types=['udp','syn','http','amp'];
+  // 防护拉高：全部攻击方式一起出现（不限于指挥模式）
+  if(defenseLoad() >= 0.7 && types.length){
+    return types.slice();
+  }
+  var nt = isCmd ? (1+Math.floor(Math.random()*3)) : 1;
+  var tsel=[];
+  for(var j=0;j<nt;j++){ var tp=types[Math.floor(Math.random()*types.length)]; if(tsel.indexOf(tp)<0) tsel.push(tp); }
+  // 很低的概率在非指挥模式也随机换出多种
+  return tsel;
+}
+
+function tick(){
+  if(!state.running||state.paused) return;
+  var dt=0.06;
+  state.waveTimer+=dt;
+
+  /* ------ 脉冲式突发攻击：一次突发 = 多个短脉冲连续打，每个脉冲可能换打法 ------
+   * idle（静默） → burst（突发，连打 pulsesLeft 个短脉冲） → fade → idle
+   * 高防护（defenseLoad≥0.7）时每次直接四种攻击方式一起上
+   */
+  var isCmd = (state.diff==='command');
+  var anyAtk = Object.keys(state.attacks).length>0;
+
+  // 发起一个“短脉冲”：随机目标 + 攻击类型（可能换招）+ 强度跳变
+  function firePulse(){
+    state.attacks={};                         // 新脉冲覆盖上一脉冲（换招）
+    var nTgt = isCmd ? (1+Math.floor(Math.random()*3)) : 1;   // 指挥：1~3 目标；观察：1 目标
+    var typesAll=['udp','syn','http','amp'];
+    var chosen=[];
+    for(var i=0;i<nTgt;i++){
+      var tgt=pickAttackTarget();            // 只在玩家选中的节点里挑
+      if(!tgt || chosen.indexOf(tgt.id)>=0) continue;
+      chosen.push(tgt.id);
+      // 换招：多脉冲的后几个脉冲有概率换攻击方式（不是一直同一套）
+      var tsel;
+      if(defenseLoad()>=0.7){
+        tsel=typesAll.slice();              // 防护拉高→全部攻击方式一起上
+      } else if(state.pulseIndex>0 && Math.random()<0.65){
+        // 中途换招：避开上一脉冲完全相同的组合
+        tsel=pickAttackTypes(isCmd);
+        if(tsel.join()===state.lastTypes.join()){ tsel=[typesAll[Math.floor(Math.random()*typesAll.length)]]; }
+      } else {
+        tsel=pickAttackTypes(isCmd);
+      }
+      state.lastTypes=tsel.slice();
+      var pwr = isCmd ? (14+Math.random()*18) : (10+Math.random()*8);
+      state.attacks[tgt.id]={ types:tsel, power:pwr };
+    }
+    state.pulseIndex++;
+    renderNodeList();
+  }
+
+  if(state.pulsePhase==='idle'){
+    // 静默期：看起来“恢复了”，然后在某一刻突然爆发
+    if(!anyAtk) state.pulseTimer+=dt;
+    if(state.pulseTimer>=state.pulseNext){
+      state.pulsePhase='burst';
+      state.pulseTimer=0;
+      state.pulseGap=0;
+      state.pulseCount++;
+      state.wave++;
+      state.pulseIndex=0;
+      state.lastTypes=[];
+      // 一次突发里连打几个短脉冲（不是单脉冲）
+      state.pulsesLeft = isCmd ? (2+Math.floor(Math.random()*3)) : 2;   // 2~4 个短脉冲
+      state.pulseNext = isCmd ? (2.2+Math.random()*2.8) : (4+Math.random()*4);
+      firePulse();
+      log('⚡ 第 '+state.pulseCount+' 次突发：'+Object.keys(state.attacks).length+' 目标遭 '+
+          (function(){ var all=[]; for(var k in state.attacks) all=all.concat(state.attacks[k].types);
+            var uniq=all.filter(function(v,i,a){return a.indexOf(v)===i;});
+            return uniq.map(function(t){return ENGINE.ATTACKS[t].name;}).join('+'); })(),
+          'bad');
+    }
+  } else if(state.pulsePhase==='burst'){
+    state.pulseTimer+=dt;
+    state.pulseGap+=dt;
+    // 每个短脉冲持续 ~0.6s（指挥）或 ~1s（观察），之后间隔 ~0.4s 再打下一个
+    var pulseDur = isCmd ? 0.6 : 1.0;
+    if(state.pulseGap>=pulseDur){
+      state.pulseGap=0;
+      state.pulsesLeft--;
+      if(state.pulsesLeft>0){
+        firePulse();                          // 下一个短脉冲（可能换攻击方式）
+      } else {
+        state.pulsePhase='fade';              // 打完了 → 骤降
+        state.pulseTimer=0;
+      }
+    }
+  } else if(state.pulsePhase==='fade'){
+    state.pulseTimer+=dt;
+    if(state.pulseTimer>=0.5){
+      state.pulsePhase='idle';
+      state.pulseTimer=0;
+      state.attacks={};   // 攻击消失（看似恢复）
+      if(isCmd) log('……流量回落，攻击消失。下一波可能换种打法。','sys');
+      renderNodeList();
+    }
+  }
+
+  // 对每个被攻击目标，按脉冲阶段计算注入强度
+  var targets=Object.keys(state.attacks);
+  targets.forEach(function(objId){
+    var a=state.attacks[objId];
+    var tgt=nodeById(objId);
+    if(!tgt) return;
+    var srv=state.servers[objId];
+    if(srv.dead) return;
+    // 脉冲强度：burst 满峰，fade 骤降
+    var pwrFactor = state.pulsePhase==='burst' ? 1 : (state.pulsePhase==='fade' ? 0.25 : 0);
+    var effPower = a.power * pwrFactor;
+    // 构造 attack 对象：多种类型同时
+    var atk={udp:0,syn:0,http:0,amp:0};
+    a.types.forEach(function(tp){ atk[tp]=effPower; });
+
+    // 防御：指挥模式按预算扣成本（全局 def 配置）
+    var def={};
+    if(state.diff==='command' && state.budget>0){
+      DEFENSES.forEach(function(d){ def[d.id]=state.def[d.id]; });
+      var cost=0;
+      for(var k in def){ if(def[k]>0){ var dd=DEFENSES.find(function(x){return x.id===k;}); cost+=dd.cost*def[k]*dt; } }
+      state.budget=Math.max(0,state.budget-cost);
+      if(state.budget<=0){ for(var kk in def) def[kk]=0; }
+    } else if(state.diff!=='command'){
+      DEFENSES.forEach(function(d){ def[d.id]=state.def[d.id]; });
+    }
+
+    ENGINE.step(srv, atk, def, dt);
+    if(state.diff==='command') state.fp=Math.min(100,state.fp+state.def.limit*0.04*dt);
+    if(state.pulsePhase==='burst') spawnParticle(objId);
+    if(srv.dead && !state.deadFlag){ state.deadFlag=true; log('★ '+tgt.name+' 失守：'+srv.deadReason,'bad'); }
+  });
+
+  // 静默期的服务器恢复由 engine 自然回暖
+  // SLA：全局计算（全场最红资源 + 已失守节点 + 误杀）
+  var globalHot=0, deadN=0;
+  NODES.forEach(function(n){
+    var h=ENGINE.hottest(state.servers[n.id]);
+    if(h.value>globalHot) globalHot=h.value;
+    if(state.servers[n.id].dead) deadN++;
+  });
+  state.sla=Math.max(0, 100 - globalHot*0.35 - deadN*25 - state.fp*0.3);
+
+  updateTopbar(); renderMetrics();
+
+  if(state.sla<=20){ endRun('fail'); return; }
+  var aliveN=NODES.filter(function(n){ return !state.servers[n.id].dead; }).length;
+  if(aliveN===0){ endRun('all'); return; }
+}
+
+function endRun(outcome){
+  state.running=false; clearInterval(state.timer);
+  var sec=((Date.now()-state.startTime)/1000).toFixed(1);
+  var grade,sub,review;
+  if(outcome==='fail'){ grade='防线崩溃'; sub='SLA 跌破阈值'; review='<b>复盘：</b>防守要看清哪个资源先红，再针对性部署防御。限速治 HTTP/SYN，清洗治流量型。'; }
+  else if(outcome==='all'){ grade='全线失守'; sub='所有节点失守'; review='<b>复盘：</b>每个节点都要保留防护，不要让攻击逐个击破。'; }
+  else { grade='防线稳固'; sub='守住 '+state.wave+' 波次'; review=''; }
+  document.getElementById('r-grade').textContent=grade;
+  document.getElementById('r-gsub').textContent=sub;
+  document.getElementById('r-sla').textContent=Math.round(state.sla)+'%';
+  document.getElementById('r-fp').textContent=Math.round(state.fp)+'%';
+  document.getElementById('r-budget').textContent=Math.round(state.budget);
+  document.getElementById('r-wave').textContent=state.wave;
+  document.getElementById('r-review').innerHTML=review;
+  document.getElementById('result-modal').classList.add('show');
+  document.getElementById('btn-deploy').textContent='开启防线';
+  saveResult();
+}
+
+function resetRun(){
+  document.getElementById('result-modal').classList.remove('show');
+  state.running=false; state.paused=false;
+  state.wave=0; state.sla=100; state.fp=0; state.budget=state.budgetMax;
+  state.attacks={}; state.pulsePhase='idle'; state.pulseTimer=0; state.pulseNext=0;
+  state.pulsesLeft=0; state.pulseIndex=0; state.pulseGap=0; state.lastTypes=[];
+  state.deadFlag=false;
+  state.waveTimer=0; pool=[];
+  NODES.forEach(function(n){ state.servers[n.id]=ENGINE.createServer(); });
+  document.getElementById('btn-deploy').textContent='开启防线';
+  document.getElementById('btn-pause').textContent='暂停';
+  updateTopbar(); renderMetrics(); renderNodeList();
+}
+
+/* ---------- 简报 / 难度 ---------- */
+function renderBriefing(){
+  var el=document.getElementById('diff-list');
+  var html='';
+  ['observe','command'].forEach(function(k){
+    var d=DIFFS[k];
+    html+='<div class="diff-opt'+(state.diff===k?' on':'')+'" onclick="setDiff(\''+k+'\')">'+
+      '<div class="dn">'+d.name+' <span style="font-size:10px;color:var(--mut)">'+d.sub+'</span></div>'+
+      '<div class="dd">'+d.desc+'</div></div>';
+  });
+  el.innerHTML=html;
+}
+function setDiff(k){ state.diff=k; renderBriefing(); renderDefControls(); }
+function openBriefing(){ renderBriefing(); document.getElementById('briefing-modal').classList.add('show'); }
+function startFromBriefing(){
+  state.accepted=true;
+  document.getElementById('briefing-modal').classList.remove('show');
+  updateTopbar(); renderDefControls();
+}
+
+/* ---------- 抽屉 ---------- */
+function openDrawer(id){
+  var n=nodeById(id), srv=state.servers[id];
+  if(!n||!srv) return;
+  document.getElementById('drawer-title').textContent=n.name+' · '+n.type+' · '+n.region;
+  var hot=ENGINE.hottest(srv);
+  var body='<div style="font-size:12px;line-height:1.9">';
+  body+='链路容量 '+n.cap+' Gbps　防御 '+n.def+'<br>';
+  ['bw','conn','cpu','queue'].forEach(function(k){
+    var v=srv[k];
+    body+='<div style="display:flex;justify-content:space-between;font-size:11px;color:'+(v>=90?'var(--bad)':(v>=60?'var(--warn)':'var(--txt)'))+'"><span>'+ENGINE.RESOURCES[k].name+'</span><span>'+Math.round(v)+'%</span></div>';
+  });
+  body+='<br>延迟 <b>'+srv.lat+' ms</b>';
+  if(hot.value>3){ body+='<br>最红：'+ENGINE.RESOURCES[hot.resource].name+' → '+ENGINE.ATTACKS[ENGINE.likelyAttack(srv)].name; }
+  body+='</div>';
+  document.getElementById('drawer-body').innerHTML=body;
+  document.getElementById('drawer').classList.add('open');
+  state.drawerNode=id;
+}
+function closeDrawer(){ document.getElementById('drawer').classList.remove('open'); state.drawerNode=null; }
+function renderDrawerIfOpen(){ if(state.drawerNode && state.servers[state.drawerNode]) openDrawer(state.drawerNode); }
+
+/* ---------- 存档 ---------- */
+function getSave(){ try{return JSON.parse(localStorage.getItem('ddos_defense_save'))||{};}catch(e){return{};} }
+function saveResult(){
+  var old=getSave();
+  var best=Math.max(old.bestSla||0,Math.round(state.sla));
+  try{ localStorage.setItem('ddos_defense_save',JSON.stringify({level:'unlocked',bestSla:best,wave:state.wave,time:new Date().toISOString()})); }catch(e){}
+}
+
+/* ---------- 横屏 ---------- */
+function checkOrientation(){ document.getElementById('rotate-tip').style.display=(innerWidth>innerHeight)?'none':'flex'; }
+
+/* ---------- 初始化 ---------- */
+function init(){
+  var m=location.search.match(/diff=(\w+)/);
+  if(m && DIFFS[m[1]]) state.diff=m[1];
+  resizeCanvas();
+  renderDefControls();
+  renderNodeList();
+  renderBriefing();
+  updateTopbar();
+  renderMetrics();
+  drawMap();
+  checkOrientation();
+
+  canvas.addEventListener('click',function(ev){
+    var r=canvas.getBoundingClientRect();
+    var mx=ev.clientX-r.left, my=ev.clientY-r.top;
+    var hit=null;
+    NODES.forEach(function(n){ var p=nodePx(n); if(Math.abs(mx-p.x)<14&&Math.abs(my-p.y)<14) hit=n; });
+    if(hit){ toggleSel(hit.id); if(state.selected[hit.id]) openDrawer(hit.id); else closeDrawer(); }
+  });
+
+  document.getElementById('briefing-modal').classList.add('show');
+}
+window.addEventListener('load',init);
+window.addEventListener('resize',resizeCanvas);
+window.addEventListener('resize',checkOrientation);
+window.addEventListener('orientationchange',checkOrientation);
+</script>
+</body>
+</html>

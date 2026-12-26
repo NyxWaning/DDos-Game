@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="home">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>DDoS 模拟游戏</title>
+<script src="mapdata.js"></script>
+<link rel="stylesheet" href="theme.css">
+<style>
+/* 主页：深空蓝 + 地图剪影 + 慢呼吸 */
+.app{display:flex;flex-direction:column;height:100%;position:relative;z-index:2;}
+
+/* 背景层：世界地图剪影（低透明度，缓慢流动的青色光点） */
+.bg-map{position:fixed;inset:0;z-index:0;pointer-events:none;opacity:.35;}
+.bg-map canvas{width:100%;height:100%;display:block;}
+
+/* 顶部栏 */
+.topbar{display:flex;align-items:center;gap:10px;padding:8px 16px;min-height:44px;
+  background:rgba(10,22,40,.55);border-bottom:1px solid var(--line);flex-shrink:0;
+  backdrop-filter:blur(8px);}
+.topbar .logo{font-family:var(--font-title);font-weight:900;color:var(--acc);font-size:17px;
+  letter-spacing:.1em;text-transform:uppercase;}
+.topbar .logo::before{content:"";display:inline-block;width:3px;height:15px;background:var(--acc);margin-right:8px;vertical-align:-2px;}
+.topbar .stat{font-size:11px;color:var(--mut);margin-left:auto;font-family:var(--font-num);}
+.topbar .stat b{color:var(--acc2);}
+
+.main{flex:1;display:flex;min-height:0;position:relative;z-index:2;}
+
+/* 中间：标题 + 模式卡 */
+.hero{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:10px 20px;}
+.hero .title{font-family:var(--font-title);font-size:clamp(22px,3vw,32px);font-weight:900;
+  color:var(--txt);margin-bottom:4px;letter-spacing:.06em;}
+.hero .title em{font-style:normal;color:var(--acc);}
+.hero .slogan{font-size:11px;color:var(--mut);margin-bottom:14px;text-align:center;}
+.modes{display:flex;gap:16px;width:100%;justify-content:center;flex-wrap:wrap;}
+.mode-card{flex:1;min-width:200px;max-width:300px;cursor:pointer;text-decoration:none;
+  display:flex;flex-direction:column;border:1px solid var(--line);background:var(--panel);
+  clip-path:polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 14px 100%, 0 calc(100% - 14px));
+  transition:transform 160ms steps(2),border-color 160ms;position:relative;padding-bottom:6px;}
+.mode-card:hover{transform:translateY(-4px);border-color:var(--acc);}
+.mode-card.attack{border-color:rgba(255,77,79,.5);}
+.mode-card.defense{border-color:rgba(89,126,247,.5);}
+.mode-card .badge{padding:10px 0 2px;font-size:10px;letter-spacing:.15em;font-weight:700;text-align:center;}
+.mode-card.attack .badge{color:#FF4D4F;}
+.mode-card.defense .badge{color:#597EF7;}
+.mode-card .name{font-family:var(--font-title);font-size:clamp(20px,2.4vw,26px);font-weight:900;
+  color:#fff;text-align:center;padding:0 8px 4px;letter-spacing:.06em;}
+.mode-card .desc{font-size:11px;color:var(--mut);text-align:center;padding:0 16px 8px;line-height:1.5;}
+.mode-card .go{display:block;margin:0 auto 10px;padding:7px 26px;font-weight:700;font-size:12px;
+  text-align:center;border:none;cursor:pointer;
+  clip-path:polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 8px 100%, 0 calc(100% - 8px));}
+.mode-card.attack .go{background:#FF4D4F;color:#12080A;}
+.mode-card.defense .go{background:#597EF7;color:#0a1420;}
+
+/* 底部页脚 */
+.footer{display:flex;align-items:center;justify-content:center;gap:18px;padding:9px;
+  font-size:11px;color:var(--mut);border-top:1px solid var(--line);flex-shrink:0;
+  background:rgba(10,22,40,.4);}
+.footer button{background:none;border:none;cursor:pointer;color:var(--acc2);font-size:11px;
+  font-weight:600;font-family:var(--font-body);}
+.footer button:hover{text-decoration:underline;}
+
+/* 模态里的难度选择 */
+.diff-list{display:flex;gap:10px;margin-top:10px;flex-wrap:wrap;}
+.diff-opt{flex:1;min-width:170px;border:1px solid var(--line);padding:9px 11px;cursor:pointer;background:var(--panel-2);}
+.diff-opt.on{border-color:var(--acc);outline:1px solid var(--acc);}
+.diff-opt .dn{font-size:13px;font-weight:700;color:var(--acc2);}
+.diff-opt .dd{font-size:11px;color:var(--mut);line-height:1.6;margin-top:3px;}
+.scene-desc{font-size:12px;color:var(--mut);line-height:1.8;}
+.scene-desc b{color:var(--txt);}
+.settings-row{display:flex;align-items:center;justify-content:space-between;padding:8px 0;
+  border-bottom:1px dashed var(--line);font-size:13px;}
+.settings-row:last-child{border-bottom:none;}
+.settings-row select{background:var(--panel-2);color:var(--txt);border:1px solid var(--line);padding:5px 10px;font-size:12px;}
+
+/* 慢呼吸动画：标题光晕，4-6 秒周期 */
+@keyframes breathe{0%,100%{opacity:.88}50%{opacity:1}}
+.hero .title{animation:breathe 5s ease-in-out infinite;}
+</style>
+</head>
+<body data-theme="home">
+
+<div id="rotate-tip"><div><span class="ico">&#8635;</span>建议横屏体验<br>请将手机旋转至横向</div></div>
+
+<!-- 背景地图剪影 -->
+<div class="bg-map"><canvas id="bg-canvas"></canvas></div>
+
+<div class="app">
+  <div class="topbar">
+    <div class="logo">DDoS 模拟游戏</div>
+    <div class="stat" id="stat">全新开始</div>
+  </div>
+
+  <div class="main">
+    <div class="hero">
+      <div class="title">选择你的<em>角色</em></div>
+      <div class="slogan">一切流量、攻击与防护均为可视化抽象演示，不连接真实网络</div>
+      <div class="modes">
+        <a class="mode-card attack" onclick="openScene('attack')">
+          <div class="badge">ATTACK PROGRAM</div>
+          <div class="name">攻击程序</div>
+          <div class="desc">四类攻击各打一种资源 · 压垮目标节点</div>
+          <div class="go">进入攻击模拟</div>
+        </a>
+        <a class="mode-card defense" onclick="openScene('defense')">
+          <div class="badge">DEFENSE SYSTEM</div>
+          <div class="name">防守系统</div>
+          <div class="desc">识别异常流量 · 守住节点四种资源</div>
+          <div class="go">进入防守模拟</div>
+        </a>
+      </div>
+    </div>
+  </div>
+
+  <div class="footer">
+    <span id="footer-text"></span>
+    <button onclick="openModal('guide')">玩法图鉴</button>
+    <button onclick="openModal('settings')">设置</button>
+    <button onclick="openModal('about')">关于</button>
+  </div>
+</div>
+
+<!-- 场景简报（选难度 → 进入模拟） -->
+<div class="modal-mask" id="modal-scene">
+  <div class="modal">
+    <div class="head" id="scene-head">任务简报</div>
+    <div class="body">
+      <div class="scene-desc" id="scene-desc"></div>
+      <div class="diff-list" id="scene-diff"></div>
+      <div class="note">这是教育性模拟，所有流量都是可视化抽象演示，不连接真实网络。</div>
+    </div>
+    <div class="foot">
+      <button class="ghost" onclick="closeScene()">取消</button>
+      <button onclick="goMode()">进入模拟</button>
+    </div>
+  </div>
+</div>
+
+<!-- 图鉴 -->
+<div class="modal-mask" id="modal-guide">
+  <div class="modal">
+    <div class="head">玩法图鉴</div>
+    <div class="body">
+      <b>核心：服务器有四种资源，四种攻击各打一种。</b><br>
+      <b>带宽</b ← UDP Flood（流量型）<br>
+      <b>连接表</b ← SYN Flood（协议型）<br>
+      <b>CPU</b ← HTTP Flood（应用层）<br>
+      <b>队列</b ← 反射放大<br><br>
+      <b>怎么玩</b<br>
+      · 看哪个指标先红 → 就知道是什么攻击。<br>
+      · 攻击模式：选目标、拖攻击强度，把它的某个资源打满。观察模式随便折腾；指挥模式限时 600 秒，目标会反制。攻击强度超过斩杀线会泄露 IP，持续扣掉剩余时间。<br>
+      · 防守模式：选节点、部署防御（限速治 HTTP/SYN、清洗治流量型、扩容/隐藏源站治流量型）。观察模式免费；指挥模式有预算，敌方会换招。<br><br>
+      <b>地图交互</b：单击节点选中，再次点击取消，点空白清空选择。可多选。
+      <div class="note"><b>安全声明</b>：本游戏为教育性模拟。一切攻击与防护均为抽象可视化演示，不连接真实网络。节点为虚构示意拓扑。</div>
+    </div>
+  </div>
+</div>
+
+<!-- 设置 -->
+<div class="modal-mask" id="modal-settings">
+  <div class="modal">
+    <div class="head">设置</div>
+    <div class="body">
+      <div class="settings-row"><span>自动保存进度</span>
+        <select id="set-autosave"><option value="on">开启</option><option value="off">关闭</option></select></div>
+      <div class="settings-row"><span>清除全部存档</span>
+        <button class="btn" style="border-color:var(--bad);color:var(--bad)" onclick="clearAll()">清除</button></div>
+    </div>
+    <div class="foot"><button onclick="saveSettings()">保存设置</button></div>
+  </div>
+</div>
+
+<!-- 关于 -->
+<div class="modal-mask" id="modal-about">
+  <div class="modal">
+    <div class="head">关于</div>
+    <div class="body">
+      <b>DDoS 模拟游戏</b> v3<br>
+      双模式交互式模拟游戏，从攻击者与防守者视角理解 DDoS 攻击机制与防护逻辑：<br>
+      · 四类攻击各打一种资源（带宽/连接表/CPU/队列）<br>
+      · 观察模式看懂原理，指挥模式在预算与压力下做取舍<br>
+      · 进度保存在本地，不连接任何服务器。
+    </div>
+  </div>
+</div>
+
+<script>
+/* ================= 背景地图剪影 + 慢呼吸光点 ================= */
+var bgCanvas, bgCtx, bgW, bgH;
+function resizeBg(){
+  bgCanvas=document.getElementById('bg-canvas');
+  bgW=bgCanvas.clientWidth; bgH=bgCanvas.clientHeight;
+  var dpr=window.devicePixelRatio||1;
+  bgCanvas.width=bgW*dpr; bgCanvas.height=bgH*dpr;
+  bgCtx=bgCanvas.getContext('2d'); bgCtx.setTransform(dpr,0,0,dpr,0,0);
+}
+function bgPx(mx,my){ return {x:(mx/1000)*bgW, y:(my/500)*bgH}; }
+var bgPulses=[];
+function drawBg(){
+  bgCtx.clearRect(0,0,bgW,bgH);
+  // 地图剪影
+  bgCtx.fillStyle='rgba(19,194,194,.08)';
+  for(var k in MAPDATA.CONTINENTS){
+    var cont=MAPDATA.CONTINENTS[k];
+    bgCtx.beginPath();
+    cont.forEach(function(pt,idx){
+      var m=MAPDATA.project(pt[0],pt[1]); var p=bgPx(m.x,m.y);
+      if(idx===0) bgCtx.moveTo(p.x,p.y); else bgCtx.lineTo(p.x,p.y);
+    });
+    bgCtx.closePath(); bgCtx.fill();
+  }
+  // 节点慢呼吸光点（4-6 秒周期）
+  var now=Date.now();
+  MAPDATA.NODES.forEach(function(n,i){
+    var p=bgPx(n.mx,n.my);
+    var phase=(now/5000)*Math.PI*2 + i*0.6;
+    var a=0.25+0.4*(0.5+0.5*Math.sin(phase));
+    bgCtx.fillStyle='rgba(19,194,194,'+a+')';
+    var sz=n.key?3:2;
+    bgCtx.fillRect(p.x-sz/2,p.y-sz/2,sz,sz);   // 硬边方点
+  });
+  requestAnimationFrame(drawBg);
+}
+
+/* ================= 场景简报（难度在入口选择） ================= */
+var SCENES={
+  attack:{
+    head:'任务简报 · 攻击程序',
+    desc:'<b>场景：大促高峰的异常流量</b><br>全球 31 个数据中心节点在线。你是攻击方，用四类攻击压垮目标。四种攻击各打一种资源：<b>UDP 打带宽</b>、<b>SYN 打连接表</b>、<b>HTTP 打 CPU</b>、<b>反射放大打队列</b>。',
+    diffs:[
+      {key:'observe',name:'观察模式',sub:'免费 · 无失败 · 慢放',dd:'看懂攻击怎么打崩服务器。随意拖动攻击强度，没有输赢。'},
+      {key:'command',name:'指挥模式',sub:'限时 600 秒 · 目标会反制',dd:'在压力下打垮目标。目标会启用限速/清洗并压低你的攻击效果；攻击强度超过斩杀线会泄露 IP，持续扣掉剩余时间。'}
+    ]
+  },
+  defense:{
+    head:'任务简报 · 防守系统',
+    desc:'<b>场景：大促高峰的异常流量</b><br>全球 31 个节点在线。你是防守方，守住节点的<b>带宽、连接表、CPU、队列</b>四种资源。看哪个指标先红，就知道是什么攻击。',
+    diffs:[
+      {key:'observe',name:'观察模式',sub:'免费防御 · 慢放 · 无失败',dd:'看懂攻击怎么打崩服务器。防御免费即时生效，随意开关对比差异。'},
+      {key:'command',name:'指挥模式',sub:'预算有限 · 防御有代价 · 攻击会变招',dd:'在压力下做取舍。清洗按流量收费，限速会误杀，扩容有延迟。'}
+    ]
+  }
+};
+var pendingMode=null, pendingDiff='observe';
+
+function openScene(mode){
+  pendingMode=mode; pendingDiff='observe';
+  var s=SCENES[mode];
+  document.getElementById('scene-head').textContent=s.head;
+  document.getElementById('scene-desc').innerHTML=s.desc;
+  renderSceneDiff();
+  document.getElementById('modal-scene').classList.add('show');
+}
+function renderSceneDiff(){
+  var s=SCENES[pendingMode];
+  var el=document.getElementById('scene-diff');
+  var html='';
+  s.diffs.forEach(function(d){
+    html+='<div class="diff-opt'+(pendingDiff===d.key?' on':'')+'" onclick="pickDiff(\''+d.key+'\')">'+
+      '<div class="dn">'+d.name+' <span style="font-size:10px;color:var(--mut)">'+d.sub+'</span></div>'+
+      '<div class="dd">'+d.dd+'</div></div>';
+  });
+  el.innerHTML=html;
+}
+function pickDiff(k){ pendingDiff=k; renderSceneDiff(); }
+function closeScene(){ document.getElementById('modal-scene').classList.remove('show'); }
+function goMode(){
+  // 把难度带过去（URL 参数），页面会自动选中
+  location.href = pendingMode+'.html?diff='+pendingDiff;
+}
+
+/* ================= 设置/存档 ================= */
+function getSettings(){ try{return JSON.parse(localStorage.getItem('ddos_settings'))||{autosave:'on'};}catch(e){return{autosave:'on'};} }
+function applySettings(){
+  var s=getSettings();
+  var el=document.getElementById('set-autosave'); if(el) el.value=s.autosave;
+}
+function saveSettings(){
+  var s=getSettings();
+  var el=document.getElementById('set-autosave'); if(el) s.autosave=el.value;
+  try{ localStorage.setItem('ddos_settings',JSON.stringify(s)); }catch(e){}
+  closeModal('settings'); refreshStat();
+}
+function clearAll(){
+  try{ localStorage.removeItem('ddos_settings'); localStorage.removeItem('ddos_attack_save'); localStorage.removeItem('ddos_defense_save'); }catch(e){}
+  applySettings(); refreshStat();
+}
+function getProgress(){
+  var p={attack:null,defense:null};
+  try{ var a=JSON.parse(localStorage.getItem('ddos_attack_save')); if(a) p.attack=a; }catch(e){}
+  try{ var d=JSON.parse(localStorage.getItem('ddos_defense_save')); if(d) p.defense=d; }catch(e){}
+  return p;
+}
+function refreshStat(){
+  var p=getProgress();
+  var parts=[];
+  if(p.attack&&p.attack.bestAttack) parts.push('攻击最高分 '+p.attack.bestAttack);
+  if(p.defense&&p.defense.bestSla) parts.push('防守最佳SLA '+Math.round(p.defense.bestSla)+'%');
+  document.getElementById('stat').textContent=parts.length?parts.join(' · '):'全新开始';
+  document.getElementById('footer-text').textContent=parts.length?'上次进度已自动恢复':'全新开始 · 进度本地保存';
+}
+function openModal(name){ document.getElementById('modal-'+name).classList.add('show'); }
+function closeModal(name){ document.getElementById('modal-'+name).classList.remove('show'); }
+document.addEventListener('click',function(ev){
+  if(ev.target.classList && ev.target.classList.contains('modal-mask')) ev.target.classList.remove('show');
+});
+function checkOrientation(){ document.getElementById('rotate-tip').style.display=(innerWidth>innerHeight)?'none':'flex'; }
+
+window.addEventListener('load',function(){
+  resizeBg(); drawBg(); applySettings(); refreshStat(); checkOrientation();
+});
+window.addEventListener('resize',resizeBg);
+window.addEventListener('resize',checkOrientation);
+window.addEventListener('orientationchange',checkOrientation);
+</script>
+</body>
+</html>
