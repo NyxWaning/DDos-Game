@@ -2,7 +2,7 @@
 
 一款以全球网络地图为背景的双模式交互式**教育模拟游戏**：分别从攻击者与防守者视角，理解 DDoS 攻击的运作机制与防护逻辑。所有"攻击"与"防护"均为可视化抽象演示，不连接真实网络，不包含任何真实攻击代码。
 
-**在线游玩**：<https://ddos-game.nyxwaning.top/>（GitHub Pages，China 分支）
+**在线游玩**：<https://ddos-game.nyxwaning.top/>
 
 ## 怎么玩
 
